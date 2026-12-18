@@ -1,0 +1,38 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    environment:
+      POSTGRES_USER: quantstream
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quantstream}
+      POSTGRES_DB: quantstream
+    ports:
+      # 5433 on the host so it doesn't clash with a local Postgres on 5432.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantstream -d quantstream"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pipeline:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://quantstream:${POSTGRES_PASSWORD:-quantstream}@db:5432/quantstream
+      TEST_DATABASE_URL: postgresql://quantstream:${POSTGRES_PASSWORD:-quantstream}@db:5432/quantstream_test
+      TICKERS: ${TICKERS:-AAPL,MSFT,NVDA,JPM,SPY}
+      START_DATE: ${START_DATE:-2018-01-01}
+      S3_BUCKET: ${S3_BUCKET:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./data/raw:/app/data/raw
+    # A batch job: runs once and exits. Cron (or `docker compose run`) starts it again.
+    restart: "no"
+
+volumes:
+  pgdata:
