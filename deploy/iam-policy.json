@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteRawFilesAndBackupsOnly",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::BUCKET_NAME/raw/*",
+        "arn:aws:s3:::BUCKET_NAME/backups/*"
+      ]
+    }
+  ]
+}

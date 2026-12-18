@@ -1,0 +1,16 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-old-raw-files",
+      "Filter": { "Prefix": "raw/" },
+      "Status": "Enabled",
+      "Expiration": { "Days": 30 }
+    },
+    {
+      "ID": "expire-old-backups",
+      "Filter": { "Prefix": "backups/" },
+      "Status": "Enabled",
+      "Expiration": { "Days": 60 }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# Install on the EC2 instance with:  crontab deploy/crontab
+# Times are UTC (the instance clock).
+#
+# Weekdays 22:30 UTC = 17:30 New York in winter, 18:30 in summer: after the
+# 16:00 close in both, so the day's final bar is included.
+30 22 * * 1-5  /home/ec2-user/quantstream/deploy/run-pipeline.sh
+# Sundays 03:00 UTC: database dump to S3.
+0 3 * * 0      /home/ec2-user/quantstream/deploy/backup-db.sh >> /home/ec2-user/quantstream/logs/backup.log 2>&1
