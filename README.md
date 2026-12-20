@@ -4,11 +4,12 @@ A daily market-data pipeline. It downloads historical prices for a list of ticke
 from Yahoo Finance, validates them, stores them in a TimescaleDB hypertable, and
 computes technical features (returns, volatility, RSI, Bollinger Bands) into a
 second table. It is safe to re-run: a second run on the same day changes nothing.
-The whole stack starts with one `docker compose` command, and there is a
-low-cost AWS deployment (one EC2 instance and an S3 bucket).
+The whole stack starts with one `docker compose` command. The AWS setup (one EC2
+instance and an S3 bucket) is written in Terraform and tested without an AWS
+account. It hasn't been deployed, to avoid the running cost.
 
 Built with Python 3.12, pandas, PostgreSQL 17 with TimescaleDB, psycopg 3, Docker
-Compose and pytest.
+Compose, pytest, Terraform and GitHub Actions.
 
 ## Architecture
 
@@ -129,7 +130,7 @@ docker compose up -d db
 .venv/bin/pytest            # or: docker compose run --rm pipeline pytest
 ```
 
-There are 38 tests, in four files:
+There are 41 tests, in five files:
 
 - `tests/test_features.py`: each feature on small inputs with hand-calculated
   answers (written in the test comments so they can be checked by hand), plus
@@ -146,10 +147,18 @@ There are 38 tests, in four files:
 - `tests/test_pipeline.py`: the whole per-ticker flow twice, with a fake download
   that contains a bad row and a missing week. It checks the row counts, the raw
   file and the log messages.
+- `tests/test_s3.py`: uploads against an in-memory S3 (moto). The object matches
+  the local file, a re-run overwrites it instead of adding a second one, and a
+  failed upload is logged without stopping the database load.
 
 The database tests use a separate `quantstream_test` database (created by
 `sql/init/`) and skip themselves if no database is reachable. The pure
 calculation tests still run on a machine without Docker.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and every
+pull request. One job builds the image and runs all the tests against a real
+TimescaleDB, where a missing database fails the build instead of skipping. The
+other checks the Terraform code and lints the deploy scripts.
 
 ## Example queries
 
@@ -300,14 +309,29 @@ tool (Alembic, Flyway) instead.
 `restart: "no"`. Scheduling belongs to cron (or another scheduler), which
 already handles timing and keeps the job simple.
 
-## Deploying to AWS
+## AWS design
 
-See [docs/aws.md](docs/aws.md). In short: one t3.micro EC2 instance runs the same
-compose stack, cron triggers the pipeline at 22:30 UTC on weekdays, raw files and
-weekly database dumps go to S3 through an IAM role (no stored keys), and an S3
-lifecycle rule expires old files. RDS isn't used because it doesn't offer the
-TimescaleDB extension. The guide covers the free-tier situation, a cost table,
-a budget alert, and teardown commands.
+The design: one t3.micro EC2 instance runs the same compose stack, cron triggers
+the pipeline at 22:30 UTC on weekdays, raw files and weekly database dumps go to S3
+through an IAM role (no stored keys), and an S3 lifecycle rule expires old files. RDS isn't used because it doesn't offer the
+TimescaleDB extension. [docs/aws.md](docs/aws.md) covers the cost, a budget alert, deployment and teardown.
+
+**Status: tested, not deployed.** It would cost about $13 a month to keep running.
+`infra/terraform` describes every resource, and `terraform test` checks it against a
+mocked AWS provider, so it needs no account. The tests check that:
+
+- the server's role can only upload, and only under `raw/` and `backups/` in its own bucket
+- the bucket blocks public access and expires old files
+- SSH is open to one address only, and opening it to the internet is rejected
+- the server requires IMDSv2 and stays on the small instance type
+
+```bash
+docker run --rm -v "$PWD:/w" -w /w/infra/terraform hashicorp/terraform:1.9.8 init -backend=false
+docker run --rm -v "$PWD:/w" -w /w/infra/terraform hashicorp/terraform:1.9.8 test
+```
+
+A mocked provider can't show that AWS would accept every setting or that the server
+would boot correctly. Only a real deployment would.
 
 ## Project layout
 
@@ -327,6 +351,8 @@ src/quantstream/
   pipeline.py             orchestration and CLI
 tests/                    pytest suite (see Tests)
 deploy/                   EC2 user data, cron, run and backup scripts, IAM and S3 policies
+infra/terraform/          the AWS setup as code, with tests
+.github/workflows/ci.yml  tests and infrastructure checks on every push
 docs/aws.md               AWS deployment guide
 ```
 

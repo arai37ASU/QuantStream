@@ -1,5 +1,8 @@
 # Deploying QuantStream on AWS
 
+> **Status:** these steps have not been run against a real account. The same
+> resources are defined in `infra/terraform`, which is tested with a mocked AWS provider.
+
 The goal is the cheapest setup that still looks like a real deployment: one small
 EC2 instance runs the same `docker compose` stack as a laptop, cron starts the
 pipeline after each trading day, and raw files plus weekly database dumps go to S3.
@@ -63,6 +66,30 @@ All commands below run on your laptop from the project root unless marked "on th
 In the console: **Billing and Cost Management -> Budgets -> Create budget -> Use a
 template -> Zero spend budget**, with your email. It emails you the moment anything costs money.
 A monthly cost budget of $15 works too, if you plan to run past the free tier.
+
+## Using Terraform instead of steps 1 to 4
+
+Terraform creates everything in steps 1 to 4. Create a key pair first
+(`ssh-keygen -t ed25519 -f ~/.ssh/quantstream`), then, with Terraform installed:
+
+```bash
+cd infra/terraform
+cat > terraform.tfvars <<EOF
+bucket_name    = "quantstream-raw-$(openssl rand -hex 4)"
+ssh_cidr       = "$(curl -s https://checkip.amazonaws.com)/32"
+ssh_public_key = "$(cat ~/.ssh/quantstream.pub)"
+EOF
+terraform init
+terraform plan    # shows what would be created; changes nothing
+terraform apply   # creates it, and starts costing money
+```
+
+Continue from step 5, using `~/.ssh/quantstream` as the key instead of
+`~/.ssh/quantstream.pem`. `terraform destroy` replaces the teardown section, but
+empty the bucket first, because Terraform won't delete one that still has files in it.
+
+State is kept in a local file, which is fine for one person. A team would keep it
+in S3 with locking, so two people can't apply at the same time.
 
 ## Step 1: S3 bucket for raw files and backups
 
