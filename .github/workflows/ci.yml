@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the pipeline image
+        run: docker compose build pipeline
+      - name: Run the tests against a real TimescaleDB
+        # Compose waits for the database health check before starting the tests.
+        run: docker compose run --rm -e REQUIRE_TEST_DB=1 pipeline pytest -v
+      - name: Show database logs
+        if: failure()
+        run: docker compose logs db
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    # No AWS credentials: the Terraform tests use a mocked provider.
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -lockfile=readonly
+      - run: terraform validate
+      - run: terraform test
+      - name: Lint the deploy scripts
+        working-directory: deploy
+        run: shellcheck --severity=warning ./*.sh
