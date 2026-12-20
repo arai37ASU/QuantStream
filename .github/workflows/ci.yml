@@ -22,6 +22,17 @@ jobs:
         if: failure()
         run: docker compose logs db
 
+  airflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Airflow image
+        run: docker compose --profile airflow build airflow
+      - name: Check that the workflow loads and is wired correctly
+        run: >
+          docker compose --profile airflow run --rm --no-deps airflow
+          bash -c "cd /opt/airflow && python -m pytest -v -p no:cacheprovider tests"
+
   infrastructure:
     runs-on: ubuntu-latest
     # No AWS credentials: the Terraform tests use a mocked provider.

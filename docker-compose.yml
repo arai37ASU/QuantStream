@@ -34,5 +34,57 @@ services:
     # A batch job: runs once and exits. Cron (or `docker compose run`) starts it again.
     restart: "no"
 
+  # Optional scheduler: docker compose --profile airflow up -d --build airflow
+  # Runs every Airflow component in one container, which is fine on a laptop. A
+  # shared deployment would run them separately.
+  airflow:
+    profiles: [airflow]
+    build:
+      context: .
+      dockerfile: orchestration/Dockerfile
+    command: standalone
+    # On Linux, set AIRFLOW_UID to your own user id (id -u) so this container can
+    # write to data/raw. Docker Desktop handles that by itself.
+    user: "${AIRFLOW_UID:-50000}:0"
+    depends_on:
+      db:
+        condition: service_healthy
+      airflow-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://quantstream:${POSTGRES_PASSWORD:-quantstream}@db:5432/quantstream
+      TICKERS: ${TICKERS:-AAPL,MSFT,NVDA,JPM,SPY}
+      START_DATE: ${START_DATE:-2018-01-01}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__PARALLELISM: "4"
+      # No login, so the port below must stay on localhost.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data/raw:/opt/quantstream/data/raw
+      - airflow-logs:/opt/airflow/logs
+
+  # Airflow's own records (runs, task states), kept apart from the market data.
+  # Not published to the host: only the airflow container connects to it.
+  airflow-db:
+    profiles: [airflow]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
 volumes:
   pgdata:
+  airflow-pgdata:
+  airflow-logs:
