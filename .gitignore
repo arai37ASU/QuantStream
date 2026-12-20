@@ -7,3 +7,9 @@ __pycache__/
 data/raw/*
 !data/raw/.gitkeep
 logs/
+
+# Terraform: state can hold secrets, so it never goes into git
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
