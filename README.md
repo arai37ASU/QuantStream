@@ -9,7 +9,7 @@ instance and an S3 bucket) is written in Terraform and tested without an AWS
 account. It hasn't been deployed, to avoid the running cost.
 
 Built with Python 3.12, pandas, PostgreSQL 17 with TimescaleDB, psycopg 3, Docker
-Compose, pytest, Terraform and GitHub Actions.
+Compose, Airflow, pytest, Terraform and GitHub Actions.
 
 ## Architecture
 
@@ -110,6 +110,36 @@ RuntimeError: source returned no rows (unknown or delisted ticker?)
 ERROR   quantstream.pipeline: run finished: 1 ok, 1 failed (NOTAREALTICKERXYZ)
 ```
 
+### Scheduling with Airflow
+
+Airflow is optional and starts only when asked for. It needs about 1 GB of memory.
+
+```bash
+docker compose --profile airflow up -d --build airflow
+docker compose exec airflow airflow dags unpause quantstream_daily
+```
+
+Open http://localhost:8080. There is no login, so the port is only reachable from
+your own machine. To stop it, keeping its history:
+
+```bash
+docker compose --profile airflow stop airflow airflow-db
+```
+
+The `quantstream_daily` workflow runs at 17:30 New York time on weekdays. For each
+ticker it runs two tasks:
+
+1. **load** runs the pipeline for that ticker. It retries twice, waiting longer each time.
+2. **check** reads the tables back (`quantstream/checks.py`). It fails if the latest
+   price is more than 5 days old or any price row has no features.
+
+To load other tickers by hand, choose Trigger in the UI and edit the list.
+
+This is a run with one made-up ticker. It failed after three attempts and the run is
+marked as failed, but SPY still loaded and passed its check:
+
+![Airflow run with one failed ticker and one successful ticker](docs/images/airflow-failed-run.jpg)
+
 ### Running without Docker for the pipeline
 
 The database still needs Docker (`docker compose up -d db`). The Python side can run locally:
@@ -130,7 +160,7 @@ docker compose up -d db
 .venv/bin/pytest            # or: docker compose run --rm pipeline pytest
 ```
 
-There are 41 tests, in five files:
+There are 46 pipeline tests, in six files:
 
 - `tests/test_features.py`: each feature on small inputs with hand-calculated
   answers (written in the test comments so they can be checked by hand), plus
@@ -150,6 +180,17 @@ There are 41 tests, in five files:
 - `tests/test_s3.py`: uploads against an in-memory S3 (moto). The object matches
   the local file, a re-run overwrites it instead of adding a second one, and a
   failed upload is logged without stopping the database load.
+- `tests/test_checks.py`: the data checks find stale prices and missing features,
+  and don't complain about a long weekend.
+
+Four more tests in `orchestration/tests/` check the Airflow workflow: task order,
+retries, no overlapping runs, and that tickers are never pasted into a shell
+command. They run inside the Airflow image:
+
+```bash
+docker compose --profile airflow run --rm --no-deps airflow \
+  bash -c "cd /opt/airflow && python -m pytest -p no:cacheprovider tests"
+```
 
 The database tests use a separate `quantstream_test` database (created by
 `sql/init/`) and skip themselves if no database is reachable. The pure
@@ -158,7 +199,7 @@ calculation tests still run on a machine without Docker.
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and every
 pull request. One job builds the image and runs all the tests against a real
 TimescaleDB, where a missing database fails the build instead of skipping. The
-other checks the Terraform code and lints the deploy scripts.
+others test the Airflow workflow, check the Terraform code and lint the deploy scripts.
 
 ## Example queries
 
@@ -306,8 +347,19 @@ migration step. A project with frequent schema changes would use a migration
 tool (Alembic, Flyway) instead.
 
 **A batch job, not a service.** The pipeline container runs once and exits, with
-`restart: "no"`. Scheduling belongs to cron (or another scheduler), which
-already handles timing and keeps the job simple.
+`restart: "no"`. Scheduling belongs to Airflow or cron, which already handle timing
+and keep the job simple.
+
+**Airflow calls the pipeline; the pipeline doesn't know about Airflow.** The tasks
+run the same commands a person would, so the pipeline still works and can be tested
+without Airflow. Its packages sit in a separate virtualenv inside the Airflow image,
+so the two can't fight over the pandas version. Missed days aren't replayed
+(`catchup=False`), because every run downloads the full history anyway. Downloads run
+one at a time to stay within Yahoo's rate limits.
+
+**Airflow on the laptop, cron in the AWS design.** Airflow used about 1 GB of memory
+here, which is all a t3.micro has. For one small job on that server, cron is enough.
+Airflow adds retries per ticker, run history and a UI.
 
 ## AWS design
 
@@ -348,9 +400,11 @@ src/quantstream/
   raw_store.py            raw files to disk and S3
   db.py                   schema, staging-table upserts, reads
   features.py             returns, volatility, RSI, Bollinger Bands
-  pipeline.py             orchestration and CLI
+  checks.py               data checks after a load
+  pipeline.py             runs the steps, CLI
 tests/                    pytest suite (see Tests)
 deploy/                   EC2 user data, cron, run and backup scripts, IAM and S3 policies
+orchestration/            Airflow image, workflow and its tests
 infra/terraform/          the AWS setup as code, with tests
 .github/workflows/ci.yml  tests and infrastructure checks on every push
 docs/aws.md               AWS deployment guide
